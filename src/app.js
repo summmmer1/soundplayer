@@ -123,7 +123,7 @@ async function openPlayer(id) {
   cur = { file, tags: await DB.tagsOf(id), url: playable ? URL.createObjectURL(playable) : '' };
   $('lib').hidden = true; $('player').hidden = false;
   $('p-name').textContent = file.name;
-  editing = null; renderForm(); $('audio-msg').hidden = true; fineDragging = false;
+  editing = null; inlineEdit = null; renderForm(); $('audio-msg').hidden = true; fineDragging = false;
   if (!playable) showAudioProblem('保存してある音声が読めなくなっていました。一覧に戻り「音声を追加」で同じファイルを選び直すと、タグはそのままで直ります。');
   pendingSeek = pos ? pos.t : 0;
   if (cur.url) audio.src = cur.url;
@@ -251,11 +251,28 @@ function renderTags() {
   if (!cur) return;
   cur.tags.sort((a, b) => a.t - b.t);
   $('tag-count').textContent = cur.tags.length;
-  $('tag-list').innerHTML = cur.tags.length ? cur.tags.map((c, i) => `<li data-i="${i}">
+  $('tag-list').innerHTML = cur.tags.length ? cur.tags.map((c, i) => inlineEdit && inlineEdit.id === c.id ? `<li data-i="${i}" class="editing">
+    <div class="iedit">
+      <div class="ftime"><span class="num">${fmt(inlineEdit.t)}</span>
+        <button class="chip" data-inudge="-5">−5秒</button><button class="chip" data-inudge="5">+5秒</button><button class="chip" data-inow="1">今の位置</button></div>
+      <input class="ititle" type="text" value="${esc(inlineEdit.title)}" enterkeyhint="done" autocomplete="off" aria-label="タイトル">
+      <div class="row"><button class="btn pink" data-isave="1">保存</button><button class="btn ghost" data-icancel="1">やめる</button></div>
+    </div>
+  </li>` : `<li data-i="${i}">
     <button class="tjump" data-jump="${i}" aria-label="${esc(fmt(c.t))}から再生"><span class="ttime">${fmt(c.t)}</span><span class="ttitle">${esc(c.title)}</span></button>
     <span class="tact"><button class="link" data-edit="${i}">編集</button><button class="link danger" data-del="${i}">削除</button></span>
   </li>`).join('') : '<li class="empty">一時停止して「タグを付ける」を押すと、その位置にタイトルを付けられます。タグを押すとそこから再生します。</li>';
   renderMarkers(); renderTime();
+}
+let inlineEdit = null;
+function keepTitle() { const inp = $('tag-list').querySelector('.ititle'); if (inp && inlineEdit) inlineEdit.title = inp.value; }
+async function saveInline() {
+  keepTitle();
+  const title = inlineEdit.title.trim();
+  if (!title) { toast('タイトルを入力してください'); return; }
+  await DB.put('tags', { id: inlineEdit.id, fileId: cur.file.id, t: inlineEdit.t, title, created: inlineEdit.created || Date.now() });
+  cur.tags = await DB.tagsOf(cur.file.id);
+  inlineEdit = null; renderTags();
 }
 function openForm(tag) {
   if (!tag && !audio.paused) audio.pause();
@@ -315,10 +332,22 @@ $('tag-title').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.
 document.querySelectorAll('[data-nudge]').forEach((b) => b.addEventListener('click', () => { editing.t = Math.max(0, editing.t + +b.dataset.nudge); renderForm(); }));
 $('tag-save').addEventListener('click', saveTag);
 $('tag-cancel').addEventListener('click', () => { editing = null; renderForm(); });
+$('tag-list').addEventListener('keydown', (e) => { if (e.target.classList.contains('ititle') && e.key === 'Enter' && !e.isComposing) { e.preventDefault(); saveInline(); } });
 $('tag-list').addEventListener('click', async (e) => {
   const j = e.target.closest('[data-jump]'), ed = e.target.closest('[data-edit]'), dl = e.target.closest('[data-del]');
   if (j) { seek(cur.tags[+j.dataset.jump].t); play(); }
-  if (ed) { openForm(cur.tags[+ed.dataset.edit]); $('tag-form').scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+  if (ed) {
+    // その行の中で編集する（画面はスクロールさせない）
+    const c = cur.tags[+ed.dataset.edit];
+    inlineEdit = { id: c.id, t: c.t, title: c.title, created: c.created };
+    renderTags();
+    const inp = $('tag-list').querySelector('.ititle');
+    if (inp) { inp.focus({ preventScroll: true }); inp.setSelectionRange(inp.value.length, inp.value.length); }
+  }
+  if (e.target.closest('[data-inudge]')) { inlineEdit.t = Math.max(0, inlineEdit.t + +e.target.closest('[data-inudge]').dataset.inudge); keepTitle(); renderTags(); }
+  if (e.target.closest('[data-inow]')) { inlineEdit.t = curTime(); keepTitle(); renderTags(); }
+  if (e.target.closest('[data-icancel]')) { inlineEdit = null; renderTags(); }
+  if (e.target.closest('[data-isave]')) saveInline();
   if (dl) {
     if (dl.dataset.sure) { await DB.del('tags', cur.tags[+dl.dataset.del].id); cur.tags = await DB.tagsOf(cur.file.id); renderTags(); }
     else { dl.dataset.sure = '1'; dl.textContent = 'もう一度押すと削除'; setTimeout(() => { if (dl.isConnected) { delete dl.dataset.sure; dl.textContent = '削除'; } }, 3000); }
