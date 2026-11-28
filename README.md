@@ -23,4 +23,6 @@ Vercel では `npm run build` → `dist/` を公開する（`vercel.json`）。
 
 ## iPhone での使い方
 
-Safari で公開URLを開き、共有 →「ホーム画面に追加」。
+公開URL: https://soundplayer-puce.vercel.app/
+
+Safari で開き、共有 →「ホーム画面に追加」。`main` に push すると Vercel が自動で更新する。
