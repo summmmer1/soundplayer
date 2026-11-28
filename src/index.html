@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="タグプレイヤー">
+<meta name="theme-color" content="#06222e">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<title>タグプレイヤー</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE  everyday tool, calm and sure
+   IDEA   a field recorder with index tabs: dark deck with big time, tag list below
+   PICTURE the deck itself: huge time, timeline with comment ticks, transport keys
+   COLOUR ice #dff1f7 ground, ink #06222e deck, hot pink #ff2e7e for "now" and comments
+   TYPE   Space Grotesk for times, system Japanese sans for text
+   LAYOUT one column up to 640px: deck, processing, comments; same on phone */
+:root{color-scheme:light dark;--bg:light-dark(#dff1f7,#041820);--ink:light-dark(#06222e,#dff1f7);--soft:light-dark(#3d5a66,#9dbcc8);--card:light-dark(#ffffff,#0a2a36);--line:light-dark(#b9d6e1,#1d4250);--deck:#06222e;--deckink:#e9f7fc;--decksoft:#86aab8;--pink:#ff2e7e;--ok:light-dark(#0b7a5c,#5fd3ad)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP","Yu Gothic UI",sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+.wrap{max-width:640px;margin:0 auto;padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) calc(32px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+h1{font:600 32px/1.05 "Space Grotesk","Hiragino Sans",sans-serif;letter-spacing:-.02em;margin:8px 0 4px}
+h2{font-size:18px;margin:0;display:flex;align-items:center;gap:8px}
+.num,.nw{font-family:"Space Grotesk",-apple-system,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+button{font:inherit;color:inherit;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+.lede{color:var(--soft);margin:0 0 20px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 20px;border-radius:14px;border:0;background:var(--ink);color:var(--bg);font-weight:700}
+.btn.pink{background:var(--pink);color:#fff}
+.btn.ghost{background:transparent;color:var(--ink);border:1.5px solid var(--line)}
+.btn.wide{width:100%}
+.link{background:none;border:0;padding:8px 6px;color:var(--soft);font-size:14px;min-height:36px}
+.link.danger{color:#d0335f}
+.empty{color:var(--soft);padding:20px 4px;list-style:none}
+/* ライブラリ */
+.addrow{display:flex;gap:12px;align-items:center;margin:16px 0 20px}
+.addrow input{position:absolute;opacity:0;width:1px;height:1px}
+#lib-list{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.item{width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px 0;display:grid;gap:6px;overflow:hidden}
+.iname{font-weight:700;overflow-wrap:anywhere}
+.imeta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;color:var(--soft);font-size:14px}
+.ibar{display:block;height:4px;margin:6px -16px 0;background:var(--line)}
+.ibar i{display:block;height:100%;background:var(--pink)}
+.badge{font-size:12px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--line);color:var(--ink)}
+.badge.ok{background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok)}
+.badge.run{background:var(--pink);color:#fff}
+.foot{color:var(--soft);font-size:13px;margin-top:24px;line-height:1.7}
+/* プレイヤー */
+.top{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.top .link{font-size:16px;color:var(--ink);padding-left:0}
+#p-name{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.deck{background:var(--deck);color:var(--deckink);border-radius:24px;padding:20px 18px 18px;box-shadow:0 1px 0 #ffffff14 inset}
+.segs{display:flex;gap:4px;background:#ffffff12;border-radius:12px;padding:4px;flex-wrap:wrap}
+.seg{flex:1;min-height:40px;border:0;border-radius:9px;background:transparent;color:var(--decksoft);font-weight:700;font-size:14px;padding:0 10px}
+.seg.on{background:var(--deckink);color:var(--deck)}
+.clock{display:flex;align-items:baseline;gap:10px;margin:2px 0 10px;flex-wrap:wrap}
+#t-cur{font:600 clamp(48px,15vw,72px)/1 "Space Grotesk",sans-serif;letter-spacing:-.03em}
+.clock .dur{color:var(--decksoft);font-size:18px}
+.tl{position:relative;height:44px}
+#marks{position:absolute;left:11px;right:11px;top:0;bottom:0;pointer-events:none}
+#marks i{position:absolute;top:2px;width:3px;height:12px;margin-left:-1.5px;border-radius:2px;background:var(--pink)}
+#seek{-webkit-appearance:none;appearance:none;width:100%;height:44px;background:transparent;margin:0;position:relative}
+#seek::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--deckink) var(--p,0%),#ffffff2e var(--p,0%))}
+#seek::-moz-range-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--deckink) var(--p,0%),#ffffff2e var(--p,0%))}
+#seek::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;border-radius:50%;background:var(--pink);margin-top:-8px;border:3px solid var(--deck)}
+#seek::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:var(--pink);border:3px solid var(--deck)}
+.keys{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:center;justify-items:center;margin:6px 0 12px}
+.key{width:56px;height:56px;border-radius:50%;border:0;background:#ffffff12;color:var(--deckink);font:600 15px/1 "Space Grotesk",sans-serif}
+.key small{display:block;font-size:10px;color:var(--decksoft);margin-top:2px}
+#b-play{width:76px;height:76px;background:var(--deckink);color:var(--deck)}
+#b-play svg{width:34px;height:34px;fill:currentColor}
+.deckfoot{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.deckfoot label{color:var(--decksoft);font-size:14px;display:flex;align-items:center;gap:8px}
+select{font:inherit;font-size:16px;min-height:40px;border-radius:10px;padding:0 10px;background:#ffffff12;color:var(--deckink);border:1px solid #ffffff2e}
+#b-tag{flex:1;min-width:200px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:16px;margin-top:14px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.choice{display:flex;border:1.5px solid var(--line);border-radius:12px;overflow:hidden}
+.choice button{border:0;background:transparent;min-height:40px;padding:0 16px;font-weight:700;color:var(--soft)}
+.choice button.on{background:var(--ink);color:var(--bg)}
+.sw{display:flex;align-items:center;gap:8px;font-size:15px;min-height:40px}
+.sw input{width:22px;height:22px;accent-color:var(--pink)}
+.pbar{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin-top:14px}
+#p-bar{height:100%;width:0;background:var(--pink);transition:width .4s}
+#p-status{font-size:14px;color:var(--soft);margin:6px 0 0}
+#p-note{font-size:14px;margin:8px 0 0;padding:10px 12px;border-radius:10px;background:color-mix(in srgb,var(--pink) 12%,transparent)}
+.hint{font-size:13px;color:var(--soft);margin:8px 0 0}
+.step{display:flex;align-items:center;gap:8px;font-size:16px;margin:22px 0 4px}
+.step b{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--ink);color:var(--bg);font:600 13px/1 "Space Grotesk",sans-serif}
+.field{display:flex;align-items:center;gap:8px;font-size:15px}
+.field input{font:600 18px "Space Grotesk",sans-serif;width:7.5em;min-height:44px;padding:0 12px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--ink)}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding:4px 0 6px;scroll-snap-type:x mandatory}
+.tab{flex:none;scroll-snap-align:start;min-height:40px;padding:0 14px;border-radius:99px;border:1.5px solid var(--line);background:var(--card);font-weight:700;font-size:14px;white-space:nowrap}
+.tab.on{background:var(--deck);border-color:var(--deck);color:var(--deckink)}
+.mini{display:flex;align-items:center;gap:10px;margin-top:6px}
+.key2{width:48px;height:48px;border-radius:50%;border:1.5px solid var(--line);background:var(--card);font:600 15px/1 "Space Grotesk",sans-serif;flex:none}
+.key2.main{width:56px;height:56px;background:var(--deck);border-color:var(--deck);color:var(--deckink)}
+.key2 svg{width:26px;height:26px;fill:currentColor}
+.minit{display:grid;margin-left:4px}
+.minit .num:first-child{font-size:20px;font-weight:600}
+.minit .hint{margin:0}
+.seek2{-webkit-appearance:none;appearance:none;width:100%;height:36px;background:transparent;margin:4px 0 0}
+.seek2::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--ink) var(--p,0%),var(--line) var(--p,0%))}
+.seek2::-moz-range-track{height:6px;border-radius:3px;background:var(--line)}
+.seek2::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;border-radius:50%;background:var(--pink);margin-top:-7px}
+.checks{display:grid;gap:8px;margin-top:8px}
+.ck{display:flex;align-items:center;gap:12px;min-height:52px;padding:8px 12px;border:1.5px solid var(--line);border-radius:14px;cursor:pointer}
+.ck:has(input:checked){border-color:var(--pink);background:color-mix(in srgb,var(--pink) 8%,var(--card))}
+.ck input{width:22px;height:22px;accent-color:var(--pink);flex:none}
+.ck span{display:grid;font-size:14px;color:var(--soft)}
+.ck b{font-size:16px;color:var(--ink)}
+.lbl{font-size:15px}
+/* タグ */
+#tag-form{margin-top:12px;padding:14px;border-radius:16px;background:color-mix(in srgb,var(--pink) 9%,var(--card));border:1.5px solid var(--pink)}
+#tag-title{width:100%;font:inherit;font-size:17px;min-height:48px;padding:0 14px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--ink)}
+#tag-list{list-style:none;margin:8px 0 0;padding:0}
+#tag-list li{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--line)}
+#tag-list li:first-child{border-top:0}
+#tag-list li.empty{display:block}
+.tjump{flex:1;display:flex;align-items:center;gap:12px;min-height:48px;padding:6px 4px;border:0;background:none;text-align:left}
+.ttime{flex:none;min-width:4.6em;padding:6px 10px;border-radius:9px;background:var(--line);font:600 15px/1 "Space Grotesk",sans-serif;font-variant-numeric:tabular-nums;text-align:center;white-space:nowrap}
+#tag-list li.now .ttime{background:var(--pink);color:#fff}
+.ttitle{font-weight:600;overflow-wrap:anywhere}
+.tact{display:flex;flex:none}
+/* コメント */
+#c-form{margin-top:12px;padding:14px;border-radius:16px;background:color-mix(in srgb,var(--pink) 9%,var(--card));border:1.5px solid var(--pink)}
+.ftime{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.ftime .num{font-size:24px;font-weight:600;margin-right:4px}
+.chip{min-height:36px;padding:0 10px;border-radius:9px;border:1px solid var(--line);background:var(--card);font-size:14px}
+textarea{width:100%;font:inherit;font-size:16px;min-height:96px;padding:12px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);resize:vertical}
+#c-list{list-style:none;margin:8px 0 0;padding:0}
+#c-list li{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+#c-list li:first-child{border-top:0}
+#c-list li.empty{display:block}
+#c-list li.now .ctime{background:var(--pink);color:#fff}
+.ctime{grid-row:span 2;align-self:start;min-height:36px;padding:0 10px;border-radius:9px;border:0;background:var(--line);font:600 15px/1 "Space Grotesk",sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ctext{margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.cact{display:flex;gap:4px;margin-left:-6px}
+#ex-box textarea{min-height:140px;font-size:14px}
+#toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translate(-50%,20px);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;opacity:0;transition:.25s;pointer-events:none;max-width:90vw;z-index:9}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+@media (max-width:380px){.key{width:48px;height:48px}#b-play{width:66px;height:66px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <!-- ライブラリ -->
+  <section id="lib">
+    <h1>タグプレイヤー</h1>
+    <p class="lede">続きから再生。止めた位置にタイトルを付けて、あとからそこへ。</p>
+    <div class="addrow">
+      <label class="btn pink" for="f-input">＋ 音声を追加
+        <input id="f-input" type="file" accept="audio/*,.mp3,.wav,.m4a" multiple>
+      </label>
+    </div>
+    <ul id="lib-list"></ul>
+    <p class="foot"><span id="storage"></span><br>音声とタグはこの端末の中だけに保存され、外部には送られません。iPhoneでは「共有」→「ホーム画面に追加」してから使うと、データが消えにくくなります。</p>
+  </section>
+
+  <!-- プレイヤー -->
+  <section id="player" hidden>
+    <div class="top"><button class="link" id="b-back">‹ 一覧</button><span id="p-name"></span></div>
+    <div class="deck">
+            <div class="clock"><span id="t-cur" class="num">0:00</span><span class="dur num">/ <span id="t-dur">0:00</span></span></div>
+      <div class="tl"><div id="marks"></div><input id="seek" type="range" min="0" max="1" step="1" value="0" aria-label="再生位置"></div>
+      <div class="keys">
+        <button class="key" data-skip="-60" aria-label="1分戻る">−1<small>分</small></button>
+        <button class="key" data-skip="-15" aria-label="15秒戻る">−15<small>秒</small></button>
+        <button class="key" id="b-play" aria-label="再生"></button>
+        <button class="key" data-skip="15" aria-label="15秒進む">+15<small>秒</small></button>
+        <button class="key" data-skip="60" aria-label="1分進む">+1<small>分</small></button>
+      </div>
+      <div class="deckfoot">
+        <button class="btn pink" id="b-tag">＋ <span id="tag-add-t" class="num">0:00</span> にタグを付ける</button>
+        <label>速度 <select id="rate"><option value="0.75">0.75×</option><option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option></select></label>
+      </div>
+      <audio id="audio" playsinline preload="metadata"></audio>
+    </div>
+
+    <div id="tag-form" hidden>
+      <div class="ftime"><span class="num" id="tag-ftime">0:00</span>
+        <button class="chip" data-nudge="-5">−5秒</button><button class="chip" data-nudge="5">+5秒</button></div>
+      <input id="tag-title" type="text" placeholder="タイトル（例：注文の確認）" enterkeyhint="done" autocomplete="off">
+      <div class="row"><button class="btn pink" id="tag-save">保存</button><button class="btn ghost" id="tag-cancel">やめる</button></div>
+    </div>
+
+    <div class="panel">
+      <h2>タグ <span class="badge" id="tag-count">0</span><span style="flex:1"></span><button class="link" id="b-export">書き出し</button></h2>
+      <div id="ex-box" hidden>
+        <textarea id="ex-text" readonly></textarea>
+        <div class="row"><button class="btn" id="b-copy">コピー</button></div>
+      </div>
+      <ul id="tag-list"></ul>
+    </div>
+    <div class="row" style="justify-content:flex-end"><button class="link danger" id="b-delfile">このファイルを削除</button></div>
+  </section>
+</div>
+<div id="toast" role="status"></div>
+
+<script>
+/*APP*/
+</script>
+</body>
+</html>

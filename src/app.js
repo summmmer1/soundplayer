@@ -1,0 +1,282 @@
+{
+// ================= 保存（IndexedDB） =================
+const DB = (() => {
+  let dbp = null;
+  function open() {
+    if (!dbp) dbp = new Promise((res, rej) => {
+      const r = indexedDB.open('tag-player', 1);
+      r.onupgradeneeded = () => {
+        const d = r.result;
+        d.createObjectStore('files', { keyPath: 'id' });
+        d.createObjectStore('positions', { keyPath: 'fileId' });
+        const t = d.createObjectStore('tags', { keyPath: 'id', autoIncrement: true });
+        t.createIndex('fileId', 'fileId');
+      };
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+    return dbp;
+  }
+  async function run(store, mode, fn) {
+    const d = await open();
+    return new Promise((res, rej) => {
+      const t = d.transaction(store, mode), s = t.objectStore(store);
+      let out; const r = fn(s);
+      if (r) r.onsuccess = () => { out = r.result; };
+      t.oncomplete = () => res(out);
+      t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
+    });
+  }
+  return {
+    get: (st, k) => run(st, 'readonly', (s) => s.get(k)),
+    put: (st, v) => run(st, 'readwrite', (s) => s.put(v)),
+    del: (st, k) => run(st, 'readwrite', (s) => s.delete(k)),
+    all: (st) => run(st, 'readonly', (s) => s.getAll()),
+    tagsOf: (id) => run('tags', 'readonly', (s) => s.index('fileId').getAll(id)),
+  };
+})();
+
+// ================= 小物 =================
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function fmt(t) {
+  t = Math.max(0, Math.floor(t || 0));
+  const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = t % 60;
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0');
+}
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('tp.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('tp.' + k, JSON.stringify(v)); } catch (e) {} },
+};
+function toast(msg) {
+  const el = $('toast'); el.textContent = msg; el.classList.add('on');
+  clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2600);
+}
+try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
+
+// ================= ライブラリ =================
+async function addFiles(list) {
+  let last = null;
+  for (const f of list) {
+    const id = [f.name, f.size, f.lastModified].join('|');
+    let rec = await DB.get('files', id);
+    if (!rec) {
+      rec = { id, name: f.name, size: f.size, type: f.type, blob: f, added: Date.now(), duration: 0 };
+      try { await DB.put('files', rec); } catch (e) { toast('保存できませんでした（容量不足の可能性）'); continue; }
+    }
+    last = rec;
+  }
+  await renderLibrary();
+  if (last && list.length === 1) openPlayer(last.id);
+}
+
+async function renderLibrary() {
+  const [files, poss, tags] = await Promise.all([DB.all('files'), DB.all('positions'), DB.all('tags')]);
+  files.sort((a, b) => (b.opened || b.added) - (a.opened || a.added));
+  const posMap = Object.fromEntries(poss.map((p) => [p.fileId, p.t]));
+  $('lib-list').innerHTML = files.length ? files.map((f) => {
+    const pos = posMap[f.id] || 0, dur = f.duration || 0, n = tags.filter((t) => t.fileId === f.id).length;
+    return `<li><button class="item" data-open="${esc(f.id)}">
+      <span class="iname">${esc(f.name)}</span>
+      <span class="imeta"><span class="nw">${pos > 1 ? '続きから ' + fmt(pos) : '未再生'}${dur ? ' / ' + fmt(dur) : ''}</span>${n ? `<span class="badge">タグ ${n}</span>` : ''}</span>
+      <span class="ibar"><i style="width:${dur ? Math.min(100, pos / dur * 100) : 0}%"></i></span>
+    </button></li>`;
+  }).join('') : '<li class="empty">まだ音声がありません。「音声を追加」からMP3やWAVを選んでください。</li>';
+  try {
+    const est = await navigator.storage.estimate();
+    $('storage').textContent = `使用中 ${(est.usage / 1048576).toFixed(0)}MB / 上限の目安 ${(est.quota / 1073741824).toFixed(1)}GB`;
+  } catch (e) { $('storage').textContent = ''; }
+}
+
+// ================= プレイヤー =================
+const audio = $('audio');
+let cur = null; // { file, tags, url }
+let pendingSeek = null, lastSave = 0, editing = null, rate = store.get('rate', 1);
+
+const curTime = () => (pendingSeek !== null ? pendingSeek : audio.currentTime || 0);
+const curDur = () => (cur ? (isFinite(audio.duration) && audio.duration > 0 ? audio.duration : cur.file.duration) : 0);
+
+async function openPlayer(id) {
+  await closePlayer();
+  const file = await DB.get('files', id);
+  if (!file) return;
+  file.opened = Date.now(); DB.put('files', file);
+  const pos = await DB.get('positions', id);
+  cur = { file, tags: await DB.tagsOf(id), url: URL.createObjectURL(file.blob) };
+  $('lib').hidden = true; $('player').hidden = false;
+  $('p-name').textContent = file.name;
+  editing = null; renderForm();
+  pendingSeek = pos ? pos.t : 0;
+  audio.src = cur.url;
+  audio.playbackRate = audio.defaultPlaybackRate = rate;
+  audio.load();
+  updateMedia(); renderTags(); renderTime(); renderPlay();
+  window.scrollTo(0, 0);
+}
+
+async function closePlayer() {
+  if (!cur) return;
+  savePos(); audio.pause();
+  URL.revokeObjectURL(cur.url);
+  audio.removeAttribute('src'); audio.load();
+  cur = null; pendingSeek = null;
+}
+
+audio.addEventListener('loadedmetadata', () => {
+  if (pendingSeek !== null) { try { audio.currentTime = pendingSeek; } catch (e) {} pendingSeek = null; }
+  audio.playbackRate = rate;
+  if (cur && isFinite(audio.duration) && Math.abs((cur.file.duration || 0) - audio.duration) > 1) { cur.file.duration = audio.duration; DB.put('files', cur.file); }
+  renderTime(); renderMarkers();
+});
+audio.addEventListener('timeupdate', () => { renderTime(); if (Date.now() - lastSave > 3000) savePos(); });
+audio.addEventListener('play', () => { renderPlay(); updatePosState(); });
+audio.addEventListener('pause', () => { renderPlay(); savePos(); });
+audio.addEventListener('seeked', () => { savePos(); updatePosState(); });
+audio.addEventListener('ended', () => { renderPlay(); savePos(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) savePos(); });
+window.addEventListener('pagehide', savePos);
+
+function savePos() {
+  if (!cur) return;
+  lastSave = Date.now();
+  DB.put('positions', { fileId: cur.file.id, t: curTime(), updated: Date.now() }).catch(() => {});
+}
+function play() {
+  const p = audio.play();
+  if (p && p.catch) p.catch((e) => { if (e.name !== 'AbortError') toast('再生できませんでした'); });
+}
+function seek(t) {
+  const d = curDur();
+  t = Math.max(0, d ? Math.min(d, t) : t);
+  if (audio.readyState >= 1) audio.currentTime = t; else pendingSeek = t;
+  renderTime(); savePos();
+}
+
+// ロック画面の操作
+function updateMedia() {
+  if (!('mediaSession' in navigator) || !cur) return;
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: cur.file.name.replace(/\.[^.]+$/, ''), artist: 'タグプレイヤー' });
+    const ms = navigator.mediaSession;
+    ms.setActionHandler('play', () => play());
+    ms.setActionHandler('pause', () => audio.pause());
+    ms.setActionHandler('seekbackward', (d) => seek(curTime() - (d.seekOffset || 15)));
+    ms.setActionHandler('seekforward', (d) => seek(curTime() + (d.seekOffset || 15)));
+    try { ms.setActionHandler('seekto', (d) => seek(d.seekTime)); } catch (e) {}
+    try { ms.setActionHandler('previoustrack', null); ms.setActionHandler('nexttrack', null); } catch (e) {}
+  } catch (e) {}
+}
+function updatePosState() {
+  try {
+    const d = curDur();
+    if (navigator.mediaSession && navigator.mediaSession.setPositionState && d > 0)
+      navigator.mediaSession.setPositionState({ duration: d, playbackRate: audio.playbackRate || 1, position: Math.min(d, curTime()) });
+  } catch (e) {}
+}
+
+// ---------- 表示 ----------
+function renderTime() {
+  if (!cur) return;
+  const t = curTime(), d = curDur();
+  $('t-cur').textContent = fmt(t);
+  $('t-dur').textContent = d ? fmt(d) : '--:--';
+  const sk = $('seek');
+  if (document.activeElement !== sk) { sk.max = Math.max(1, Math.floor(d)); sk.value = Math.floor(t); }
+  sk.style.setProperty('--p', (d ? t / d * 100 : 0) + '%');
+  $('tag-add-t').textContent = fmt(t);
+  let active = -1;
+  cur.tags.forEach((c, i) => { if (c.t <= t + 0.5 && (active < 0 || c.t >= cur.tags[active].t)) active = i; });
+  document.querySelectorAll('#tag-list li').forEach((li) => li.classList.toggle('now', +li.dataset.i === active));
+}
+function renderPlay() {
+  const playing = !audio.paused;
+  $('b-play').setAttribute('aria-label', playing ? '一時停止' : '再生');
+  $('b-play').innerHTML = playing
+    ? '<svg viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>'
+    : '<svg viewBox="0 0 24 24"><path d="M8 5.5v13a1 1 0 0 0 1.5.9l10-6.5a1 1 0 0 0 0-1.7l-10-6.5A1 1 0 0 0 8 5.5z"/></svg>';
+}
+function renderMarkers() {
+  const d = curDur();
+  $('marks').innerHTML = d ? cur.tags.map((c) => `<i style="left:${Math.min(100, c.t / d * 100)}%"></i>`).join('') : '';
+}
+
+// ---------- タグ ----------
+function renderTags() {
+  if (!cur) return;
+  cur.tags.sort((a, b) => a.t - b.t);
+  $('tag-count').textContent = cur.tags.length;
+  $('tag-list').innerHTML = cur.tags.length ? cur.tags.map((c, i) => `<li data-i="${i}">
+    <button class="tjump" data-jump="${i}" aria-label="${esc(fmt(c.t))}から再生"><span class="ttime">${fmt(c.t)}</span><span class="ttitle">${esc(c.title)}</span></button>
+    <span class="tact"><button class="link" data-edit="${i}">編集</button><button class="link danger" data-del="${i}">削除</button></span>
+  </li>`).join('') : '<li class="empty">一時停止して「タグを付ける」を押すと、その位置にタイトルを付けられます。タグを押すとそこから再生します。</li>';
+  renderMarkers(); renderTime();
+}
+function openForm(tag) {
+  if (!tag && !audio.paused) audio.pause();
+  editing = tag ? { ...tag } : { t: curTime(), title: '' };
+  renderForm();
+  setTimeout(() => $('tag-title').focus(), 30);
+}
+function renderForm() {
+  $('tag-form').hidden = !editing;
+  $('b-tag').hidden = !!editing;
+  if (!editing) return;
+  $('tag-ftime').textContent = fmt(editing.t);
+  if ($('tag-title').value !== editing.title) $('tag-title').value = editing.title;
+}
+async function saveTag() {
+  const title = $('tag-title').value.trim();
+  if (!title) { toast('タイトルを入力してください'); $('tag-title').focus(); return; }
+  const rec = { fileId: cur.file.id, t: editing.t, title, created: editing.created || Date.now() };
+  if (editing.id) rec.id = editing.id;
+  await DB.put('tags', rec);
+  cur.tags = await DB.tagsOf(cur.file.id);
+  editing = null; $('tag-title').value = '';
+  renderForm(); renderTags();
+}
+const exportText = () => cur.file.name + '\n' + cur.tags.map((c) => fmt(c.t) + '  ' + c.title).join('\n');
+
+// ================= 操作 =================
+$('f-input').addEventListener('change', (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) addFiles(fs); });
+$('lib-list').addEventListener('click', (e) => { const b = e.target.closest('[data-open]'); if (b) openPlayer(b.dataset.open); });
+$('b-back').addEventListener('click', async () => { await closePlayer(); $('player').hidden = true; $('lib').hidden = false; renderLibrary(); });
+$('b-play').addEventListener('click', () => (audio.paused ? play() : audio.pause()));
+document.querySelectorAll('[data-skip]').forEach((b) => b.addEventListener('click', () => seek(curTime() + +b.dataset.skip)));
+$('seek').addEventListener('input', (e) => { $('t-cur').textContent = fmt(+e.target.value); });
+$('seek').addEventListener('change', (e) => { seek(+e.target.value); e.target.blur(); });
+$('rate').value = String(rate);
+$('rate').addEventListener('change', (e) => { rate = +e.target.value; store.set('rate', rate); audio.playbackRate = audio.defaultPlaybackRate = rate; updatePosState(); });
+$('b-tag').addEventListener('click', () => openForm(null));
+$('tag-title').addEventListener('input', (e) => { if (editing) editing.title = e.target.value; });
+$('tag-title').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); saveTag(); } });
+document.querySelectorAll('[data-nudge]').forEach((b) => b.addEventListener('click', () => { editing.t = Math.max(0, editing.t + +b.dataset.nudge); renderForm(); }));
+$('tag-save').addEventListener('click', saveTag);
+$('tag-cancel').addEventListener('click', () => { editing = null; renderForm(); });
+$('tag-list').addEventListener('click', async (e) => {
+  const j = e.target.closest('[data-jump]'), ed = e.target.closest('[data-edit]'), dl = e.target.closest('[data-del]');
+  if (j) { seek(cur.tags[+j.dataset.jump].t); play(); }
+  if (ed) { openForm(cur.tags[+ed.dataset.edit]); $('tag-form').scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+  if (dl) {
+    if (dl.dataset.sure) { await DB.del('tags', cur.tags[+dl.dataset.del].id); cur.tags = await DB.tagsOf(cur.file.id); renderTags(); }
+    else { dl.dataset.sure = '1'; dl.textContent = 'もう一度押すと削除'; setTimeout(() => { if (dl.isConnected) { delete dl.dataset.sure; dl.textContent = '削除'; } }, 3000); }
+  }
+});
+$('b-export').addEventListener('click', () => { $('ex-box').hidden = !$('ex-box').hidden; $('ex-text').value = exportText(); });
+$('b-copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(exportText()); toast('コピーしました'); }
+  catch (e) { $('ex-text').select(); toast('テキストを選択しました。長押しでコピーしてください'); }
+});
+$('b-delfile').addEventListener('click', async (e) => {
+  const b = e.currentTarget;
+  if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'もう一度押すと、音声とタグを全部削除'; setTimeout(() => { delete b.dataset.sure; b.textContent = 'このファイルを削除'; }, 4000); return; }
+  const id = cur.file.id;
+  await closePlayer();
+  await DB.del('files', id); await DB.del('positions', id);
+  for (const t of await DB.tagsOf(id)) await DB.del('tags', t.id);
+  b.textContent = 'このファイルを削除'; delete b.dataset.sure;
+  $('player').hidden = true; $('lib').hidden = false; renderLibrary();
+});
+
+renderPlay();
+renderLibrary().catch((e) => { $('lib-list').innerHTML = '<li class="empty">この環境では保存機能が使えません: ' + esc(e.message) + '</li>'; });
+}

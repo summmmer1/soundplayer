@@ -1,0 +1,7 @@
+{
+  "name": "soundplayer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "音声を続きから再生し、止めた位置にタイトル付きのタグを付けられるiPhone向けWebアプリ",
+  "scripts": { "build": "node build.mjs" }
+}
