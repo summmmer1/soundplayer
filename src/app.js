@@ -54,6 +54,11 @@ function toast(msg) {
 }
 try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
 
+function mimeOf(f) {
+  const ext = (f.name.split('.').pop() || '').toLowerCase();
+  return { mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', mp4: 'audio/mp4', aac: 'audio/aac', ogg: 'audio/ogg', flac: 'audio/flac' }[ext] || f.type || 'audio/mpeg';
+}
+
 // ================= ライブラリ =================
 async function addFiles(list) {
   let last = null;
@@ -101,12 +106,27 @@ async function openPlayer(id) {
   if (!file) return;
   file.opened = Date.now(); DB.put('files', file);
   const pos = await DB.get('positions', id);
-  cur = { file, tags: await DB.tagsOf(id), url: URL.createObjectURL(file.blob) };
+  // iPhoneのSafariは、保存領域(IndexedDB)の音声をそのまま再生すると、最初だけ鳴って続きが読めず無音になることがある。
+  // そこで開くたびにメモリへ読み込み、形式(MIME)も明示してから再生する。
+  let playable = file.blob;
+  const type = mimeOf(file);
+  try {
+    if (playable.size <= 600 * 1048576) {
+      toast('読み込み中…');
+      playable = new Blob([await playable.arrayBuffer()], { type });
+    } else {
+      playable = playable.slice(0, playable.size, type);
+    }
+  } catch (e) {
+    playable = null;
+  }
+  cur = { file, tags: await DB.tagsOf(id), url: playable ? URL.createObjectURL(playable) : '' };
   $('lib').hidden = true; $('player').hidden = false;
   $('p-name').textContent = file.name;
   editing = null; renderForm(); $('audio-msg').hidden = true; fineDragging = false;
+  if (!playable) showAudioProblem('保存してある音声が読めなくなっていました。一覧に戻り「音声を追加」で同じファイルを選び直すと、タグはそのままで直ります。');
   pendingSeek = pos ? pos.t : 0;
-  audio.src = cur.url;
+  if (cur.url) audio.src = cur.url;
   audio.playbackRate = audio.defaultPlaybackRate = rate;
   audio.load();
   updateMedia(); renderTags(); renderTime(); renderPlay();
