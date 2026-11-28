@@ -4,13 +4,17 @@ const DB = (() => {
   let dbp = null;
   function open() {
     if (!dbp) dbp = new Promise((res, rej) => {
-      const r = indexedDB.open('tag-player', 1);
-      r.onupgradeneeded = () => {
+      const r = indexedDB.open('tag-player', 2);
+      r.onupgradeneeded = (ev) => {
         const d = r.result;
-        d.createObjectStore('files', { keyPath: 'id' });
-        d.createObjectStore('positions', { keyPath: 'fileId' });
-        const t = d.createObjectStore('tags', { keyPath: 'id', autoIncrement: true });
-        t.createIndex('fileId', 'fileId');
+        if (ev.oldVersion < 1) {
+          d.createObjectStore('files', { keyPath: 'id' });
+          d.createObjectStore('positions', { keyPath: 'fileId' });
+          const t = d.createObjectStore('tags', { keyPath: 'id', autoIncrement: true });
+          t.createIndex('fileId', 'fileId');
+        }
+        // v2: 音声の中身を 8MB ずつの ArrayBuffer で保存する（キー: ファイルID|連番）
+        if (ev.oldVersion < 2) d.createObjectStore('data');
       };
       r.onsuccess = () => res(r.result);
       r.onerror = () => rej(r.error);
@@ -29,7 +33,9 @@ const DB = (() => {
   }
   return {
     get: (st, k) => run(st, 'readonly', (s) => s.get(k)),
-    put: (st, v) => run(st, 'readwrite', (s) => s.put(v)),
+    put: (st, v, k) => run(st, 'readwrite', (s) => (k === undefined ? s.put(v) : s.put(v, k))),
+    range: (st, p) => run(st, 'readonly', (s) => s.getAll(IDBKeyRange.bound(p, p + '\uffff'))),
+    delRange: (st, p) => run(st, 'readwrite', (s) => s.delete(IDBKeyRange.bound(p, p + '\uffff'))),
     del: (st, k) => run(st, 'readwrite', (s) => s.delete(k)),
     all: (st) => run(st, 'readonly', (s) => s.getAll()),
     tagsOf: (id) => run('tags', 'readonly', (s) => s.index('fileId').getAll(id)),
@@ -60,14 +66,59 @@ function mimeOf(f) {
 }
 
 // ================= ライブラリ =================
+// ---- 音声の中身の保存 ----
+// iPhoneでは、ファイル選択で受け取った File をそのまま保存すると一時ファイルへの参照だけが残り、
+// 翌日には読めなくなることがある。そこで中身を 8MB ずつ ArrayBuffer として保存する。
+const PIECE = 8 * 1048576;
+const pieceKey = (id, i) => id + '|' + String(i).padStart(5, '0');
+async function saveData(id, blob, onProgress) {
+  const n = Math.ceil(blob.size / PIECE);
+  await DB.delRange('data', id + '|');
+  for (let i = 0; i < n; i++) {
+    const buf = await blob.slice(i * PIECE, Math.min(blob.size, (i + 1) * PIECE)).arrayBuffer();
+    await DB.put('data', buf, pieceKey(id, i));
+    if (onProgress) onProgress((i + 1) / n);
+  }
+  // 書き込めたか確認
+  const back = await DB.range('data', id + '|');
+  const total = back.reduce((a, b) => a + b.byteLength, 0);
+  if (back.length !== n || total !== blob.size) throw new Error('保存した音声の大きさが一致しません');
+  return n;
+}
+async function loadData(rec) {
+  const type = mimeOf(rec);
+  if (rec.pieces) {
+    const parts = await DB.range('data', rec.id + '|');
+    const total = parts.reduce((a, b) => a + b.byteLength, 0);
+    if (parts.length !== rec.pieces || total !== rec.size) return null;
+    return new Blob(parts, { type });
+  }
+  // 古い形式（File をそのまま保存）からの移行。読めればこの機会に新形式で保存し直す
+  if (rec.blob) {
+    try {
+      const buf = await rec.blob.arrayBuffer();
+      if (buf.byteLength !== rec.size) return null;
+      const b = new Blob([buf], { type });
+      try { rec.pieces = await saveData(rec.id, b); delete rec.blob; await DB.put('files', rec); } catch (e) {}
+      return b;
+    } catch (e) { return null; }
+  }
+  return null;
+}
+
 async function addFiles(list) {
   let last = null;
+  const files = await DB.all('files');
   for (const f of list) {
-    const id = [f.name, f.size, f.lastModified].join('|');
-    let rec = await DB.get('files', id);
-    // 同じファイルを選び直したときは音声だけ入れ替える（タグと再生位置はそのまま）
-    rec = rec ? { ...rec, blob: f, type: f.type } : { id, name: f.name, size: f.size, type: f.type, blob: f, added: Date.now(), duration: 0 };
-    try { await DB.put('files', rec); } catch (e) { toast('保存できませんでした（容量不足の可能性）'); continue; }
+    // 同じファイルを選び直したときは音声だけ入れ替える（タグと再生位置はそのまま）。
+    // iPhoneは選び直すと更新日時が変わることがあるので、名前と大きさが同じなら同じファイルとみなす
+    const old = files.find((r) => r.id === [f.name, f.size, f.lastModified].join('|')) || files.find((r) => r.name === f.name && r.size === f.size);
+    const rec = old ? { ...old, type: f.type } : { id: [f.name, f.size, f.lastModified].join('|'), name: f.name, size: f.size, type: f.type, added: Date.now(), duration: 0 };
+    delete rec.blob;
+    try {
+      rec.pieces = await saveData(rec.id, f, (p) => toast('保存中… ' + Math.round(p * 100) + '%'));
+      await DB.put('files', rec);
+    } catch (e) { console.error(e); toast('保存できませんでした（容量不足の可能性）: ' + e.message); continue; }
     last = rec;
   }
   await renderLibrary();
@@ -108,18 +159,9 @@ async function openPlayer(id) {
   const pos = await DB.get('positions', id);
   // iPhoneのSafariは、保存領域(IndexedDB)の音声をそのまま再生すると、最初だけ鳴って続きが読めず無音になることがある。
   // そこで開くたびにメモリへ読み込み、形式(MIME)も明示してから再生する。
-  let playable = file.blob;
-  const type = mimeOf(file);
-  try {
-    if (playable.size <= 600 * 1048576) {
-      toast('読み込み中…');
-      playable = new Blob([await playable.arrayBuffer()], { type });
-    } else {
-      playable = playable.slice(0, playable.size, type);
-    }
-  } catch (e) {
-    playable = null;
-  }
+  toast('読み込み中…');
+  let playable = null;
+  try { playable = await loadData(file); } catch (e) { playable = null; }
   cur = { file, tags: await DB.tagsOf(id), url: playable ? URL.createObjectURL(playable) : '' };
   $('lib').hidden = true; $('player').hidden = false;
   $('p-name').textContent = file.name;
@@ -363,7 +405,7 @@ $('b-delfile').addEventListener('click', async (e) => {
   if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'もう一度押すと、音声とタグを全部削除'; setTimeout(() => { delete b.dataset.sure; b.textContent = 'このファイルを削除'; }, 4000); return; }
   const id = cur.file.id;
   await closePlayer();
-  await DB.del('files', id); await DB.del('positions', id);
+  await DB.del('files', id); await DB.del('positions', id); await DB.delRange('data', id + '|');
   for (const t of await DB.tagsOf(id)) await DB.del('tags', t.id);
   b.textContent = 'このファイルを削除'; delete b.dataset.sure;
   $('player').hidden = true; $('lib').hidden = false; renderLibrary();
