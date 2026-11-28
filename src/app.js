@@ -60,10 +60,9 @@ async function addFiles(list) {
   for (const f of list) {
     const id = [f.name, f.size, f.lastModified].join('|');
     let rec = await DB.get('files', id);
-    if (!rec) {
-      rec = { id, name: f.name, size: f.size, type: f.type, blob: f, added: Date.now(), duration: 0 };
-      try { await DB.put('files', rec); } catch (e) { toast('保存できませんでした（容量不足の可能性）'); continue; }
-    }
+    // 同じファイルを選び直したときは音声だけ入れ替える（タグと再生位置はそのまま）
+    rec = rec ? { ...rec, blob: f, type: f.type } : { id, name: f.name, size: f.size, type: f.type, blob: f, added: Date.now(), duration: 0 };
+    try { await DB.put('files', rec); } catch (e) { toast('保存できませんでした（容量不足の可能性）'); continue; }
     last = rec;
   }
   await renderLibrary();
@@ -105,7 +104,7 @@ async function openPlayer(id) {
   cur = { file, tags: await DB.tagsOf(id), url: URL.createObjectURL(file.blob) };
   $('lib').hidden = true; $('player').hidden = false;
   $('p-name').textContent = file.name;
-  editing = null; renderForm();
+  editing = null; renderForm(); $('audio-msg').hidden = true; fineDragging = false;
   pendingSeek = pos ? pos.t : 0;
   audio.src = cur.url;
   audio.playbackRate = audio.defaultPlaybackRate = rate;
@@ -128,6 +127,14 @@ audio.addEventListener('loadedmetadata', () => {
   if (cur && isFinite(audio.duration) && Math.abs((cur.file.duration || 0) - audio.duration) > 1) { cur.file.duration = audio.duration; DB.put('files', cur.file); }
   renderTime(); renderMarkers();
 });
+audio.addEventListener('error', () => {
+  if (!cur || !audio.getAttribute('src')) return;
+  const code = audio.error ? audio.error.code : 0;
+  const why = { 1: '中断されました', 2: '読み込み中に通信エラー', 3: 'デコードできません', 4: '形式に対応していないか、保存した音声が読めません' }[code] || '原因不明';
+  showAudioProblem(`音声を読み込めませんでした（${why}・コード${code}）。一覧に戻り「音声を追加」で同じファイルを選び直すと、タグはそのままで直ります。`);
+});
+function showAudioProblem(msg) { const el = $('audio-msg'); el.textContent = msg; el.hidden = false; }
+audio.addEventListener('playing', () => { $('audio-msg').hidden = true; });
 audio.addEventListener('timeupdate', () => { renderTime(); if (Date.now() - lastSave > 3000) savePos(); });
 audio.addEventListener('play', () => { renderPlay(); updatePosState(); });
 audio.addEventListener('pause', () => { renderPlay(); savePos(); });
@@ -143,7 +150,10 @@ function savePos() {
 }
 function play() {
   const p = audio.play();
-  if (p && p.catch) p.catch((e) => { if (e.name !== 'AbortError') toast('再生できませんでした'); });
+  if (p && p.catch) p.catch((e) => {
+    if (e.name === 'AbortError') return;
+    showAudioProblem(e.name === 'NotAllowedError' ? '再生を始められませんでした。もう一度▶を押してください。' : `再生できませんでした（${e.name}: ${e.message || ''}）。一覧に戻り「音声を追加」で同じファイルを選び直してください。`);
+  });
 }
 function seek(t) {
   const d = curDur();
@@ -263,6 +273,8 @@ $('seek').addEventListener('change', (e) => { seek(+e.target.value); e.target.bl
 const fineStart = () => { if (!fineDragging) { fineDragging = true; fineBase = curTime(); } };
 $('fine').addEventListener('pointerdown', fineStart);
 $('fine').addEventListener('touchstart', fineStart, { passive: true });
+const fineEnd = () => setTimeout(() => { if (fineDragging && +$('fine').value === 0) { fineDragging = false; renderTime(); } }, 50);
+['pointerup', 'pointercancel', 'touchend', 'touchcancel'].forEach((ev) => $('fine').addEventListener(ev, fineEnd));
 $('fine').addEventListener('input', () => { fineStart(); $('t-cur').textContent = fmt(Math.max(0, fineBase + +$('fine').value)); renderFine(fineBase, curDur()); });
 $('fine').addEventListener('change', (e) => { const t = fineBase + +e.target.value; fineDragging = false; seek(t); e.target.blur(); });
 // 時間を直接入力して移動
