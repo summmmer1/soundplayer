@@ -183,10 +183,26 @@ function renderTime() {
   const sk = $('seek');
   if (document.activeElement !== sk) { sk.max = Math.max(1, Math.floor(d)); sk.value = Math.floor(t); }
   sk.style.setProperty('--p', (d ? t / d * 100 : 0) + '%');
+  renderFine(t, d);
   $('tag-add-t').textContent = fmt(t);
   let active = -1;
   cur.tags.forEach((c, i) => { if (c.t <= t + 0.5 && (active < 0 || c.t >= cur.tags[active].t)) active = i; });
   document.querySelectorAll('#tag-list li').forEach((li) => li.classList.toggle('now', +li.dataset.i === active));
+}
+// 細かく調整するバー: 真ん中が今の位置、左右が前後5分。指を離した位置へ移動し、また真ん中に戻る
+let fineDragging = false, fineBase = 0;
+function renderFine(t, d) {
+  const f = $('fine');
+  if (!fineDragging) { fineBase = t; f.value = 0; }
+  const off = +f.value, target = Math.max(0, Math.min(d || Infinity, fineBase + off));
+  $('fine-now').textContent = fineDragging ? (off >= 0 ? '+' : '−') + fmt(Math.abs(off)) + ' → ' + fmt(target) : '';
+  $('fine-a').textContent = fmt(Math.max(0, fineBase - 300));
+  $('fine-b').textContent = fmt(d ? Math.min(d, fineBase + 300) : fineBase + 300);
+}
+function parseTime(str) {
+  const p = String(str).trim().replace(/[：.]/g, ':').split(':').filter((v) => v !== '').map(Number);
+  if (!p.length || p.some((v) => isNaN(v) || v < 0)) return null;
+  return p.reduce((a, v) => a * 60 + v, 0);
 }
 function renderPlay() {
   const playing = !audio.paused;
@@ -244,6 +260,21 @@ $('b-play').addEventListener('click', () => (audio.paused ? play() : audio.pause
 document.querySelectorAll('[data-skip]').forEach((b) => b.addEventListener('click', () => seek(curTime() + +b.dataset.skip)));
 $('seek').addEventListener('input', (e) => { $('t-cur').textContent = fmt(+e.target.value); });
 $('seek').addEventListener('change', (e) => { seek(+e.target.value); e.target.blur(); });
+const fineStart = () => { if (!fineDragging) { fineDragging = true; fineBase = curTime(); } };
+$('fine').addEventListener('pointerdown', fineStart);
+$('fine').addEventListener('touchstart', fineStart, { passive: true });
+$('fine').addEventListener('input', () => { fineStart(); $('t-cur').textContent = fmt(Math.max(0, fineBase + +$('fine').value)); renderFine(fineBase, curDur()); });
+$('fine').addEventListener('change', (e) => { const t = fineBase + +e.target.value; fineDragging = false; seek(t); e.target.blur(); });
+// 時間を直接入力して移動
+$('t-cur').addEventListener('click', () => { $('jump-form').hidden = false; $('jump-input').value = fmt(curTime()); $('jump-input').focus(); $('jump-input').select(); });
+$('jump-cancel').addEventListener('click', () => { $('jump-form').hidden = true; });
+$('jump-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const t = parseTime($('jump-input').value);
+  if (t === null) { toast('1:23:45 や 12:30 の形で入力してください'); return; }
+  if (curDur() && t > curDur()) { toast('音声の長さ（' + fmt(curDur()) + '）を超えています'); return; }
+  seek(t); $('jump-form').hidden = true; $('jump-input').blur();
+});
 $('rate').value = String(rate);
 $('rate').addEventListener('change', (e) => { rate = +e.target.value; store.set('rate', rate); audio.playbackRate = audio.defaultPlaybackRate = rate; updatePosState(); });
 $('b-tag').addEventListener('click', () => openForm(null));

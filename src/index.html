@@ -24,6 +24,9 @@
 :root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0}
+[hidden]{display:none!important}
+html{touch-action:manipulation;-webkit-text-size-adjust:100%}
+button,input,select,label,a{touch-action:manipulation}
 body{background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP","Yu Gothic UI",sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
 .wrap{max-width:640px;margin:0 auto;padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) calc(32px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
 h1{font:600 32px/1.05 "Space Grotesk","Hiragino Sans",sans-serif;letter-spacing:-.02em;margin:8px 0 4px}
@@ -72,12 +75,29 @@ button:disabled{opacity:.45;cursor:default}
 #seek::-moz-range-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--deckink) var(--p,0%),#ffffff2e var(--p,0%))}
 #seek::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;border-radius:50%;background:var(--pink);margin-top:-8px;border:3px solid var(--deck)}
 #seek::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:var(--pink);border:3px solid var(--deck)}
-.keys{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:center;justify-items:center;margin:6px 0 12px}
-.key{width:56px;height:56px;border-radius:50%;border:0;background:#ffffff12;color:var(--deckink);font:600 15px/1 "Space Grotesk",sans-serif}
+.keys{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;align-items:center;justify-items:center;margin:6px 0 12px}
+.key{width:100%;max-width:64px;aspect-ratio:1;height:auto;border-radius:50%;border:0;background:#ffffff12;color:var(--deckink);font:600 15px/1 "Space Grotesk",sans-serif}
 .key small{display:block;font-size:10px;color:var(--decksoft);margin-top:2px}
-#b-play{width:76px;height:76px;background:var(--deckink);color:var(--deck)}
+#b-play{width:100%;max-width:80px;height:auto;aspect-ratio:1;background:var(--deckink);color:var(--deck)}
 #b-play svg{width:34px;height:34px;fill:currentColor}
 .deckfoot{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.deck{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#t-cur{background:none;border:0;padding:0;color:inherit;border-bottom:2px dashed #ffffff33}
+#jump-form{display:flex;gap:8px;margin:0 0 10px;flex-wrap:wrap}
+#jump-input{font:600 22px "Space Grotesk",sans-serif;width:6.5em;min-height:48px;padding:0 12px;border-radius:12px;border:1.5px solid #ffffff44;background:#ffffff12;color:var(--deckink)}
+.jbtn{min-height:48px;padding:0 16px;border-radius:12px;border:0;background:#ffffff1f;color:var(--deckink);font-weight:700}
+.jbtn.go{background:var(--pink);color:#fff}
+.barlbl{display:flex;justify-content:space-between;color:var(--decksoft);font-size:13px;margin-top:2px}
+.tl.fine{height:52px}
+.fticks{position:absolute;left:11px;right:11px;top:8px;height:10px;pointer-events:none;background:repeating-linear-gradient(90deg,#ffffff40 0 2px,transparent 2px 10%);background-size:100% 100%}
+.fticks::after{content:"";position:absolute;left:50%;top:-4px;width:2px;height:18px;margin-left:-1px;background:var(--pink)}
+#fine{-webkit-appearance:none;appearance:none;width:100%;height:52px;background:transparent;margin:0;position:relative}
+#fine::-webkit-slider-runnable-track{height:10px;border-radius:5px;background:#ffffff26}
+#fine::-moz-range-track{height:10px;border-radius:5px;background:#ffffff26}
+#fine::-webkit-slider-thumb{-webkit-appearance:none;width:34px;height:34px;border-radius:50%;background:var(--deckink);margin-top:-12px;border:4px solid var(--pink)}
+#fine::-moz-range-thumb{width:28px;height:28px;border-radius:50%;background:var(--deckink);border:4px solid var(--pink)}
+.chips{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0 0 12px}
+.sk{min-height:48px;border-radius:12px;border:0;background:#ffffff12;color:var(--deckink);font:600 15px/1 "Space Grotesk",sans-serif}
 .deckfoot label{color:var(--decksoft);font-size:14px;display:flex;align-items:center;gap:8px}
 select{font:inherit;font-size:16px;min-height:40px;border-radius:10px;padding:0 10px;background:#ffffff12;color:var(--deckink);border:1px solid #ffffff2e}
 #b-tag{flex:1;min-width:200px}
@@ -148,7 +168,7 @@ textarea{width:100%;font:inherit;font-size:16px;min-height:96px;padding:12px;bor
 #toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translate(-50%,20px);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;opacity:0;transition:.25s;pointer-events:none;max-width:90vw;z-index:9}
 #toast.on{opacity:1;transform:translate(-50%,0)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
-@media (max-width:380px){.key{width:48px;height:48px}#b-play{width:66px;height:66px}}
+
 </style>
 </head>
 <body>
@@ -170,14 +190,25 @@ textarea{width:100%;font:inherit;font-size:16px;min-height:96px;padding:12px;bor
   <section id="player" hidden>
     <div class="top"><button class="link" id="b-back">‹ 一覧</button><span id="p-name"></span></div>
     <div class="deck">
-            <div class="clock"><span id="t-cur" class="num">0:00</span><span class="dur num">/ <span id="t-dur">0:00</span></span></div>
-      <div class="tl"><div id="marks"></div><input id="seek" type="range" min="0" max="1" step="1" value="0" aria-label="再生位置"></div>
+      <div class="clock"><button id="t-cur" class="num" aria-label="時間を指定して移動">0:00</button><span class="dur num">/ <span id="t-dur">0:00</span></span></div>
+      <form id="jump-form" hidden autocomplete="off">
+        <input id="jump-input" type="text" inputmode="numeric" placeholder="1:23:45" aria-label="移動先の時間">
+        <button class="jbtn go" type="submit">移動</button><button class="jbtn" type="button" id="jump-cancel">やめる</button>
+      </form>
+      <div class="barlbl"><span>全体</span></div>
+      <div class="tl"><div id="marks"></div><input id="seek" type="range" min="0" max="1" step="1" value="0" aria-label="再生位置（全体）"></div>
+      <div class="barlbl"><span>細かく（前後5分）</span><span id="fine-now" class="num"></span></div>
+      <div class="tl fine"><div class="fticks"></div><input id="fine" type="range" min="-300" max="300" step="1" value="0" aria-label="再生位置（前後5分）"></div>
+      <div class="barlbl num"><span id="fine-a"></span><span id="fine-b"></span></div>
       <div class="keys">
         <button class="key" data-skip="-60" aria-label="1分戻る">−1<small>分</small></button>
         <button class="key" data-skip="-15" aria-label="15秒戻る">−15<small>秒</small></button>
         <button class="key" id="b-play" aria-label="再生"></button>
         <button class="key" data-skip="15" aria-label="15秒進む">+15<small>秒</small></button>
         <button class="key" data-skip="60" aria-label="1分進む">+1<small>分</small></button>
+      </div>
+      <div class="chips">
+        <button class="sk" data-skip="-600">−10分</button><button class="sk" data-skip="-5">−5秒</button><button class="sk" data-skip="5">+5秒</button><button class="sk" data-skip="600">+10分</button>
       </div>
       <div class="deckfoot">
         <button class="btn pink" id="b-tag">＋ <span id="tag-add-t" class="num">0:00</span> にタグを付ける</button>
