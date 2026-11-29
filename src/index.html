@@ -96,6 +96,9 @@ button:disabled{opacity:.45;cursor:default}
 #fine::-moz-range-track{height:10px;border-radius:5px;background:#ffffff26}
 #fine::-webkit-slider-thumb{-webkit-appearance:none;width:34px;height:34px;border-radius:50%;background:var(--deckink);margin-top:-12px;border:4px solid var(--pink)}
 #fine::-moz-range-thumb{width:28px;height:28px;border-radius:50%;background:var(--deckink);border:4px solid var(--pink)}
+.relink{margin:0 0 14px;border-color:var(--pink)}
+.relink p{margin:0 0 12px}
+.relink input{position:absolute;opacity:0;width:1px;height:1px}
 #audio-msg{margin:12px 0 0;padding:10px 12px;border-radius:10px;background:#ff2e7e26;color:var(--deckink);font-size:14px;line-height:1.6}
 .chips{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0 0 12px}
 .sk{min-height:48px;border-radius:12px;border:0;background:#ffffff12;color:var(--deckink);font:600 15px/1 "Space Grotesk",sans-serif}
@@ -193,6 +196,10 @@ textarea{width:100%;font:inherit;font-size:16px;min-height:96px;padding:12px;bor
   <!-- プレイヤー -->
   <section id="player" hidden>
     <div class="top"><button class="link" id="b-back">‹ 一覧</button><span id="p-name"></span></div>
+    <div id="relink" class="panel relink" hidden>
+      <p id="relink-msg"></p>
+      <label class="btn pink wide" for="relink-input">ファイルを選んで続きから再生<input id="relink-input" type="file" accept="audio/*,.mp3,.wav,.m4a"></label>
+    </div>
     <div class="deck">
       <div class="clock"><button id="t-cur" class="num" aria-label="時間を指定して移動">0:00</button><span class="dur num">/ <span id="t-dur">0:00</span></span></div>
       <form id="jump-form" hidden autocomplete="off">

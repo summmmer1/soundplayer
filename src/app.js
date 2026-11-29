@@ -34,6 +34,7 @@ const DB = (() => {
   return {
     get: (st, k) => run(st, 'readonly', (s) => s.get(k)),
     put: (st, v, k) => run(st, 'readwrite', (s) => (k === undefined ? s.put(v) : s.put(v, k))),
+    keys: (st, p) => run(st, 'readonly', (s) => s.getAllKeys(IDBKeyRange.bound(p, p + '\uffff'))),
     range: (st, p) => run(st, 'readonly', (s) => s.getAll(IDBKeyRange.bound(p, p + '\uffff'))),
     delRange: (st, p) => run(st, 'readwrite', (s) => s.delete(IDBKeyRange.bound(p, p + '\uffff'))),
     del: (st, k) => run(st, 'readwrite', (s) => s.delete(k)),
@@ -70,6 +71,11 @@ function mimeOf(f) {
 // iPhoneでは、ファイル選択で受け取った File をそのまま保存すると一時ファイルへの参照だけが残り、
 // 翌日には読めなくなることがある。そこで中身を 8MB ずつ ArrayBuffer として保存する。
 const PIECE = 8 * 1048576;
+// これより大きいファイルは端末内に保存しない（iPhoneのメモリと保存容量に収まらないため）。
+// 代わりに、開くたびにファイルを選んでもらい、タグと再生位置は名前と大きさで結び付ける
+const STORE_LIMIT = 150 * 1048576;
+const sessionFiles = new Map(); // このアプリを開いている間だけ使う、選んだファイル本体
+const mb = (n) => (n / 1048576).toFixed(0) + 'MB';
 const pieceKey = (id, i) => id + '|' + String(i).padStart(5, '0');
 async function saveData(id, blob, onProgress) {
   const n = Math.ceil(blob.size / PIECE);
@@ -79,10 +85,9 @@ async function saveData(id, blob, onProgress) {
     await DB.put('data', buf, pieceKey(id, i));
     if (onProgress) onProgress((i + 1) / n);
   }
-  // 書き込めたか確認
-  const back = await DB.range('data', id + '|');
-  const total = back.reduce((a, b) => a + b.byteLength, 0);
-  if (back.length !== n || total !== blob.size) throw new Error('保存した音声の大きさが一致しません');
+  // 書き込めたか確認（中身は読み戻さず、件数だけ数える。大きいファイルでメモリを使い切らないため）
+  const keys = await DB.keys('data', id + '|');
+  if (keys.length !== n) throw new Error('保存した音声の件数が一致しません');
   return n;
 }
 async function loadData(rec) {
@@ -94,7 +99,7 @@ async function loadData(rec) {
     return new Blob(parts, { type });
   }
   // 古い形式（File をそのまま保存）からの移行。読めればこの機会に新形式で保存し直す
-  if (rec.blob) {
+  if (rec.blob && rec.size <= STORE_LIMIT) {
     try {
       const buf = await rec.blob.arrayBuffer();
       if (buf.byteLength !== rec.size) return null;
@@ -115,10 +120,16 @@ async function addFiles(list) {
     const old = files.find((r) => r.id === [f.name, f.size, f.lastModified].join('|')) || files.find((r) => r.name === f.name && r.size === f.size);
     const rec = old ? { ...old, type: f.type } : { id: [f.name, f.size, f.lastModified].join('|'), name: f.name, size: f.size, type: f.type, added: Date.now(), duration: 0 };
     delete rec.blob;
-    try {
-      rec.pieces = await saveData(rec.id, f, (p) => toast('保存中… ' + Math.round(p * 100) + '%'));
-      await DB.put('files', rec);
-    } catch (e) { console.error(e); toast('保存できませんでした（容量不足の可能性）: ' + e.message); continue; }
+    sessionFiles.set(rec.id, f);
+    if (f.size <= STORE_LIMIT) {
+      try { rec.pieces = await saveData(rec.id, f, (p) => toast('保存中… ' + Math.round(p * 100) + '%')); rec.external = false; }
+      catch (e) { console.error(e); await DB.delRange('data', rec.id + '|').catch(() => {}); rec.pieces = 0; rec.external = true; }
+    } else {
+      await DB.delRange('data', rec.id + '|').catch(() => {});
+      rec.pieces = 0; rec.external = true;
+    }
+    try { await DB.put('files', rec); } catch (e) { toast('保存できませんでした: ' + e.message); continue; }
+    if (rec.external) toast(`${mb(f.size)}と大きいので、音声は保存せずに再生します（タグと再生位置は保存されます）`);
     last = rec;
   }
   await renderLibrary();
@@ -133,7 +144,7 @@ async function renderLibrary() {
     const pos = posMap[f.id] || 0, dur = f.duration || 0, n = tags.filter((t) => t.fileId === f.id).length;
     return `<li><button class="item" data-open="${esc(f.id)}">
       <span class="iname">${esc(f.name)}</span>
-      <span class="imeta"><span class="nw">${pos > 1 ? '続きから ' + fmt(pos) : '未再生'}${dur ? ' / ' + fmt(dur) : ''}</span>${n ? `<span class="badge">タグ ${n}</span>` : ''}</span>
+      <span class="imeta"><span class="nw">${pos > 1 ? '続きから ' + fmt(pos) : '未再生'}${dur ? ' / ' + fmt(dur) : ''}</span>${n ? `<span class="badge">タグ ${n}</span>` : ''}${f.external && !sessionFiles.has(f.id) ? '<span class="badge">開くときにファイルを選択</span>' : ''}</span>
       <span class="ibar"><i style="width:${dur ? Math.min(100, pos / dur * 100) : 0}%"></i></span>
     </button></li>`;
   }).join('') : '<li class="empty">まだ音声がありません。「音声を追加」からMP3やWAVを選んでください。</li>';
@@ -159,14 +170,20 @@ async function openPlayer(id) {
   const pos = await DB.get('positions', id);
   // iPhoneのSafariは、保存領域(IndexedDB)の音声をそのまま再生すると、最初だけ鳴って続きが読めず無音になることがある。
   // そこで開くたびにメモリへ読み込み、形式(MIME)も明示してから再生する。
-  toast('読み込み中…');
   let playable = null;
-  try { playable = await loadData(file); } catch (e) { playable = null; }
+  const sf = sessionFiles.get(id);
+  if (sf) playable = sf.slice(0, sf.size, mimeOf(file));   // 選んだばかりのファイルはそのまま再生（メモリに読み込まない）
+  else if (file.pieces) { toast('読み込み中…'); try { playable = await loadData(file); } catch (e) { playable = null; } }
   cur = { file, tags: await DB.tagsOf(id), url: playable ? URL.createObjectURL(playable) : '' };
   $('lib').hidden = true; $('player').hidden = false;
   $('p-name').textContent = file.name;
   editing = null; inlineEdit = null; renderForm(); $('audio-msg').hidden = true; fineDragging = false;
-  if (!playable) showAudioProblem('保存してある音声が読めなくなっていました。一覧に戻り「音声を追加」で同じファイルを選び直すと、タグはそのままで直ります。');
+  $('relink').hidden = !!playable;
+  if (!playable) {
+    $('relink-msg').textContent = file.external
+      ? `大きいファイル（${mb(file.size)}）なので、音声は保存していません。iPhoneの中の「${file.name}」を選ぶと、続きから再生できます。`
+      : `保存してある音声が読めなくなっていました。iPhoneの中の「${file.name}」を選び直すと、タグはそのままで続きから再生できます。`;
+  }
   pendingSeek = pos ? pos.t : 0;
   if (cur.url) audio.src = cur.url;
   audio.playbackRate = audio.defaultPlaybackRate = rate;
@@ -340,6 +357,16 @@ async function saveTag() {
   renderForm(); renderTags();
 }
 const exportText = () => cur.file.name + '\n' + cur.tags.map((c) => fmt(c.t) + '  ' + c.title).join('\n');
+
+// ファイルを選び直して再生（大きいファイル・読めなくなったファイル用）
+$('relink-input').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f || !cur) return;
+  if (f.size !== cur.file.size) { toast(`大きさが違います（選んだファイル ${mb(f.size)} / 元のファイル ${mb(cur.file.size)}）。同じファイルを選んでください`); return; }
+  sessionFiles.set(cur.file.id, f);
+  if (f.size <= STORE_LIMIT) { try { cur.file.pieces = await saveData(cur.file.id, f); cur.file.external = false; delete cur.file.blob; await DB.put('files', cur.file); } catch (err) {} }
+  openPlayer(cur.file.id);
+});
 
 // ================= 操作 =================
 $('f-input').addEventListener('change', (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) addFiles(fs); });
