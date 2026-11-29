@@ -173,7 +173,7 @@ async function openPlayer(id) {
   let playable = null;
   const sf = sessionFiles.get(id);
   if (sf) playable = sf.slice(0, sf.size, mimeOf(file));   // 選んだばかりのファイルはそのまま再生（メモリに読み込まない）
-  else if (file.pieces) { toast('読み込み中…'); try { playable = await loadData(file); } catch (e) { playable = null; } }
+  else if (file.pieces || file.blob) { toast('読み込み中…'); try { playable = await loadData(file); } catch (e) { playable = null; } }
   cur = { file, tags: await DB.tagsOf(id), url: playable ? URL.createObjectURL(playable) : '' };
   $('lib').hidden = true; $('player').hidden = false;
   $('p-name').textContent = file.name;
